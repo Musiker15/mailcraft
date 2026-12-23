@@ -1049,11 +1049,13 @@ fn favorites_refusal(refusal: mailcraft_net::oauth::FavoritesRefusal) -> String 
 }
 
 /// Microsoft Graph's run, with what is to go Digitally signed signed first (#30): what can't be
-/// is held and never sent unsigned.
+/// is held and never sent unsigned. Stopped meanwhile, nothing that was to be signed goes.
 fn signed_graph(mut request: GraphRequest) -> mailcraft_ui_egui::GraphResult {
-    let mut unsigned = signing::sign_outbox(&mut request.outbox);
+    let cancel = request.cancel.clone();
+    let stopped = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+    let mut unsigned = signing::sign_outbox(&mut request.outbox, &stopped);
     // (A run kept in step through Graph says them here too: its mail may come back in pieces.)
-    unsigned.extend(request.mail.as_mut().map(|mail| signing::sign_sends(&mut mail.sends, &|| false)).unwrap_or_default());
+    unsigned.extend(request.mail.as_mut().map(|mail| signing::sign_sends(&mut mail.sends, &stopped)).unwrap_or_default());
     let mut out = mailcraft_host::graph::graph(request);
     out.unsigned.extend(unsigned);
     out

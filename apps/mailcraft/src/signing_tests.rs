@@ -269,3 +269,38 @@ fn a_cancelled_question_is_not_said_as_a_key_that_failed() {
     let failed = crate::signing::not_signed(SignError::Holder(KeyHolderError::System("x".into())));
     assert!(failed.contains("couldn't sign"), "{failed}");
 }
+
+/// CodeRabbit on #3222: the system's question about a key can be open when the owner stops the
+/// run. A yes to it afterwards signs the message, but doesn't send it, nor one signed before it.
+#[test]
+fn a_yes_after_the_stop_sends_nothing() {
+    let stop = std::cell::Cell::new(false);
+    let sign = |m: &mut Message| {
+        let id = std::mem::replace(&mut m.id, 1);
+        // The owner stops while the second is asked about, and then says yes.
+        stop.set(stop.get() || id == 5);
+        let signed = stand_in(m);
+        m.id = id;
+        signed
+    };
+    let mut outbox = vec![message(4, true), message(5, true), message(6, false)];
+    let unsigned = sign_outbox_with(&mut outbox, &sign, &|| stop.get());
+    assert!(unsigned.is_empty(), "nothing failed, so nothing is held");
+    assert_eq!(outbox.iter().map(|m| m.id).collect::<Vec<_>>(), [6], "the signed ones wait for the next run");
+
+    stop.set(false);
+    let up =
+        |id, signed| SendUp { message: id, draft: None, mime: Some(Box::new(message(id, signed))), discard: String::new(), ..Default::default() };
+    let mut sends = vec![up(4, true), up(5, true), up(6, false)];
+    assert!(sign_sends_with(&mut sends, &sign, &|| stop.get()).is_empty());
+    assert_eq!(sends.iter().map(|s| s.message).collect::<Vec<_>>(), [6]);
+}
+
+/// The same for a Microsoft Graph run, which didn't ask whether it was stopped at all.
+#[test]
+fn a_graph_run_is_signed_for_with_its_own_stop() {
+    let source = include_str!("main.rs").replace("\r\n", "\n");
+    let body = source.split("fn signed_graph(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(body.contains("request.cancel.clone()"));
+    assert!(body.contains("sign_outbox(&mut request.outbox, &stopped)") && body.contains("sign_sends(&mut mail.sends, &stopped)"));
+}
