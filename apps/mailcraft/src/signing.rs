@@ -445,14 +445,22 @@ fn smime(host: &Host, entity: &[u8], key: &SigningKey, now: i64) -> Result<(Vec<
         scheme: cms_scheme,
         signing_time: now,
     };
-    let signature = mailcraft_smime::sign(&request, |digest| sign_digest(host, found, scheme, algorithm, digest)).map_err(|e| match e {
+    let signature = mailcraft_smime::sign(&request, |digest| sign_digest(host, found, scheme, algorithm, digest)).map_err(not_signed)?;
+    Ok((signature, cms_digest.micalg()))
+}
+
+/// Why a certificate's key didn't sign, in words: what the owner can do about it, or that it was
+/// they who closed the system's question. A message held for that waits for Send Again like any
+/// other, so that the question isn't asked again at every run.
+pub(crate) fn not_signed(error: mailcraft_smime::SignError<KeyHolderError>) -> String {
+    match error {
         mailcraft_smime::SignError::Holder(KeyHolderError::PinNeeded(token)) => {
             let name = if token.label.is_empty() { token.serial } else { token.label };
             format!("the smartcard {name} needs its PIN: type it when MailCraft asks, then Send Again")
         }
+        mailcraft_smime::SignError::Holder(KeyHolderError::Cancelled) => "the question about its key was cancelled".to_string(),
         other => other.to_string(),
-    })?;
-    Ok((signature, cms_digest.micalg()))
+    }
 }
 
 /// The SHA-256 a certificate is named by, from its hex.

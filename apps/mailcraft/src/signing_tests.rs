@@ -258,3 +258,14 @@ fn a_token_being_asked_about_isnt_wanted_again() {
     host.give_pin("1234".into());
     assert!(host.pin_for(&token).is_some());
 }
+
+/// CodeRabbit on #3222: a question the owner closed is said as that, not as a key that failed.
+#[test]
+fn a_cancelled_question_is_not_said_as_a_key_that_failed() {
+    use crate::key_holders::KeyHolderError;
+    use mailcraft_smime::SignError;
+    let cancelled = crate::signing::not_signed(SignError::Holder(KeyHolderError::Cancelled));
+    assert_eq!(cancelled, "the question about its key was cancelled");
+    let failed = crate::signing::not_signed(SignError::Holder(KeyHolderError::System("x".into())));
+    assert!(failed.contains("couldn't sign"), "{failed}");
+}
