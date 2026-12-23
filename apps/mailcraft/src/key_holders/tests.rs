@@ -500,7 +500,7 @@ fn the_system_stores_check_before_each_use() {
     let check = "    check_for_signing(&held, scheme)?;\n";
     let commented = windows.replacen(check, "    // check_for_signing(&held, scheme)?;\n", 1);
     assert!(store_checks(&commented, "open_key(").is_err());
-    let used = "    let signature = bytes(&CryptographicEngine::SignHashedData(&key, &data).map_err(system)?)?;\n";
+    let used = "    let signature = bytes(&CryptographicEngine::SignHashedDataAsync(&key, &data).map_err(system)?.join().map_err(key_use)?)?;\n";
     let moved = windows.replacen(check, "", 1).replacen(used, &format!("{used}{check}"), 1);
     assert_ne!(moved, windows.replacen(check, "", 1), "the test's own edit took");
     assert!(store_checks(&moved, "open_key(").is_err());
@@ -514,6 +514,33 @@ fn the_system_stores_check_before_each_use() {
     assert!(store_checks(&one_line, "open_key(").is_err());
     let mac = lf(include_str!("macos_keychain.rs"));
     assert!(store_checks(&mac.replacen("    check_for_decrypting(&held)?;\n", "", 1), "private_key()").is_err());
+}
+
+/// The Windows Runtime's calls without `Async` use a key silently, so Windows can't ask for the
+/// consent or PIN an imported key needs, and the use fails. Every use of a key may ask.
+#[test]
+fn windows_may_ask_before_it_uses_a_key() {
+    let source = lf(include_str!("windows_store.rs"));
+    let uses: Vec<&str> = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.split("CryptographicEngine::").skip(1))
+        .filter_map(|call| call.split('(').next())
+        .collect();
+    assert_eq!(uses, ["SignHashedDataAsync", "DecryptAsync"]);
+}
+
+/// The owner closing Windows' prompt is a cancel, not a failure; a silent use still is one.
+#[cfg(target_os = "windows")]
+#[test]
+fn closing_the_windows_prompt_is_a_cancel() {
+    use super::windows_store::key_use;
+    use windows::core::{Error, HRESULT};
+    let error = |code: u32| Error::from_hresult(HRESULT(i32::from_ne_bytes(code.to_ne_bytes())));
+    for cancelled in [0x8009_0010, 0x8007_04C7, 0x8010_006E] {
+        assert_eq!(key_use(error(cancelled)), KeyHolderError::Cancelled, "{cancelled:#x}");
+    }
+    assert!(matches!(key_use(error(0x8009_0022)), KeyHolderError::System(_)));
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

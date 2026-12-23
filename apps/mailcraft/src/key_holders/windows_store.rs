@@ -6,9 +6,11 @@
 //!
 //! The private key stays with its key storage provider (the software provider, the TPM's, a
 //! smartcard's): `PersistedKeyProvider.OpenKeyPairFromCertificateAsync` opens it, and
-//! `CryptographicEngine.SignHashedData` / `Decrypt` use it. A PIN or a consent is asked for by
-//! Windows itself, in its own window; MailCraft never sees it. Each call waits for the system,
-//! so it is made on a background thread, never the window's.
+//! `CryptographicEngine.SignHashedDataAsync` / `DecryptAsync` use it. A PIN or a consent is asked
+//! for by Windows itself, in its own window; MailCraft never sees it. The calls without `Async`
+//! use the key silently: Windows may not ask, so a key that needs a consent or a PIN fails there
+//! (`NTE_SILENT_CONTEXT`). Each call waits for the system, so it is made on a background thread,
+//! never the window's.
 //!
 //! Expired certificates are listed as on the other systems (the query is asked to include
 //! them), marked, and sign nothing; their keys still unwrap old mail.
@@ -84,7 +86,7 @@ pub fn sign_digest(fingerprint: &[u8; 32], scheme: SignatureScheme, algorithm: D
     };
     let key = open_key(&certificate, hash_name(algorithm), padding)?;
     let data = CryptographicBuffer::CreateFromByteArray(digest).map_err(system)?;
-    let signature = bytes(&CryptographicEngine::SignHashedData(&key, &data).map_err(system)?)?;
+    let signature = bytes(&CryptographicEngine::SignHashedDataAsync(&key, &data).map_err(system)?.join().map_err(key_use)?)?;
     match scheme {
         // CNG gives an ECDSA signature as `r || s`.
         SignatureScheme::Ecdsa => ecdsa_raw_to_der(&signature, held.key),
@@ -107,7 +109,7 @@ pub fn decrypt_key(fingerprint: &[u8; 32], padding: RsaPadding, wrapped: &[u8]) 
     // "For encryption, the hash algorithm is ignored."
     let key = open_key(&certificate, "SHA256", padding)?;
     let data = CryptographicBuffer::CreateFromByteArray(wrapped).map_err(system)?;
-    let plain = CryptographicEngine::Decrypt(&key, &data, None::<&IBuffer>).map_err(system)?;
+    let plain = CryptographicEngine::DecryptAsync(&key, &data, None::<&IBuffer>).map_err(system)?.join().map_err(key_use)?;
     bytes(&plain).map(UnwrappedKey::new)
 }
 
@@ -187,6 +189,16 @@ fn bytes(buffer: &IBuffer) -> Result<Vec<u8>, KeyHolderError> {
     let mut array = Array::<u8>::new();
     CryptographicBuffer::CopyToByteArray(buffer, &mut array).map_err(system)?;
     Ok(array.to_vec())
+}
+
+/// The error of using an opened key, which is when Windows asks. The owner closing the software
+/// provider's prompt comes back as `NTE_PERM`; anywhere else that is an access refused.
+pub(super) fn key_use(error: windows::core::Error) -> KeyHolderError {
+    const NTE_PERM: u32 = 0x8009_0010;
+    if u32::from_ne_bytes(error.code().0.to_ne_bytes()) == NTE_PERM {
+        return KeyHolderError::Cancelled;
+    }
+    system(error)
 }
 
 /// The system's error. `ERROR_CANCELLED` (0x800704C7) and `SCARD_W_CANCELLED_BY_USER`
