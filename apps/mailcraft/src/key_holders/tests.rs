@@ -424,6 +424,7 @@ fn a_pin_and_an_unwrapped_key_are_never_shown_in_errors() {
         KeyHolderError::PinLocked,
         KeyHolderError::PinExpired,
         KeyHolderError::Cancelled,
+        KeyHolderError::NotAnswered,
         KeyHolderError::System("x".into()),
     ];
     for error in errors {
@@ -500,7 +501,7 @@ fn the_system_stores_check_before_each_use() {
     let check = "    check_for_signing(&held, scheme)?;\n";
     let commented = windows.replacen(check, "    // check_for_signing(&held, scheme)?;\n", 1);
     assert!(store_checks(&commented, "open_key(").is_err());
-    let used = "    let signature = bytes(&CryptographicEngine::SignHashedDataAsync(&key, &data).map_err(system)?.join().map_err(key_use)?)?;\n";
+    let used = "    let signature = bytes(&answered(&signing, ANSWER_TIMEOUT, key_use)?)?;\n";
     let moved = windows.replacen(check, "", 1).replacen(used, &format!("{used}{check}"), 1);
     assert_ne!(moved, windows.replacen(check, "", 1), "the test's own edit took");
     assert!(store_checks(&moved, "open_key(").is_err());
@@ -528,6 +529,46 @@ fn windows_may_ask_before_it_uses_a_key() {
         .filter_map(|call| call.split('(').next())
         .collect();
     assert_eq!(uses, ["SignHashedDataAsync", "DecryptAsync"]);
+}
+
+/// Review of #3222: nobody may be there to answer, so opening a key and using it are never waited
+/// for without a limit.
+#[test]
+fn windows_question_about_a_key_is_never_waited_for_without_a_limit() {
+    let source = lf(include_str!("windows_store.rs"));
+    for name in ["sign_digest", "decrypt_key", "open_key"] {
+        let body = source.split(&format!("fn {name}(")).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+        assert!(body.contains(", ANSWER_TIMEOUT, ") && body.contains("answered(&"), "{name} waits with the limit");
+        assert!(!body.contains(".join()"), "{name} waits without a limit");
+    }
+}
+
+/// Once the time is up the wait ends as "not answered", and the late answer goes nowhere. One that
+/// comes in time, a yes or an error, is what the caller gets.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_question_nobody_answers_ends_the_wait() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::windows_store::{answered, key_use};
+    use windows::Foundation::IAsyncOperation;
+    use windows::core::{Error, HRESULT};
+    let (yes, asked) = mpsc::channel::<()>();
+    let (done, finished) = mpsc::channel();
+    let open = IAsyncOperation::<i32>::spawn(move || {
+        let _ = asked.recv();
+        let _ = done.send(());
+        Ok(7)
+    });
+    assert_eq!(answered(&open, Duration::from_millis(50), key_use), Err(KeyHolderError::NotAnswered));
+    yes.send(()).unwrap();
+    finished.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let long = Duration::from_secs(10);
+    assert_eq!(answered(&IAsyncOperation::<i32>::spawn(|| Ok(7)), long, key_use), Ok(7));
+    let closed = IAsyncOperation::<i32>::spawn(|| Err(Error::from_hresult(HRESULT(i32::from_ne_bytes(0x8009_0010_u32.to_ne_bytes())))));
+    assert_eq!(answered(&closed, long, key_use), Err(KeyHolderError::Cancelled));
 }
 
 /// The owner closing Windows' prompt is a cancel, not a failure; a silent use still is one.

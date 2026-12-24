@@ -462,8 +462,8 @@ fn smime(host: &Host, entity: &[u8], key: &SigningKey, now: i64) -> Result<(Vec<
     Ok((signature, cms_digest.micalg()))
 }
 
-/// Why a certificate's key didn't sign, in words: what the owner can do about it, or that it was
-/// they who closed the system's question. A message held for that waits for Send Again like any
+/// Why a certificate's key didn't sign, in words: what the owner can do about it, or that they
+/// closed the system's question or didn't answer it. A message held for that waits for Send Again like any
 /// other, so that the question isn't asked again at every run.
 pub(crate) fn not_signed(error: mailcraft_smime::SignError<KeyHolderError>) -> String {
     match error {
@@ -472,6 +472,7 @@ pub(crate) fn not_signed(error: mailcraft_smime::SignError<KeyHolderError>) -> S
             format!("the smartcard {name} needs its PIN: type it when MailCraft asks, then Send Again")
         }
         mailcraft_smime::SignError::Holder(KeyHolderError::Cancelled) => "the question about its key was cancelled".to_string(),
+        mailcraft_smime::SignError::Holder(KeyHolderError::NotAnswered) => "the question about its key wasn't answered".to_string(),
         other => other.to_string(),
     }
 }

@@ -49,6 +49,10 @@ pub const MAX_CERTIFICATES: usize = 256;
 /// The most unwraps asked of the key holder for one message: every one may cost a PIN, a token
 /// or a private-key operation.
 pub const MAX_UNWRAPS: usize = 8;
+/// The most of them asked of one certificate's key: a message that names it again and again would
+/// have the system ask the owner about it each time. More than one, so that an entry that doesn't
+/// open doesn't hide a good one.
+pub const MAX_UNWRAPS_PER_CERTIFICATE: usize = 2;
 
 const ENVELOPED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.3");
 const AUTH_ENVELOPED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.23");
@@ -251,7 +255,8 @@ struct Envelope<'a> {
 /// base64) for the owner's `certificates` (each in DER). `unwrap(i, transport, wrapped)` asks the
 /// key holder to unwrap `wrapped` with the private key of `certificates[i]`.
 ///
-/// At most [`MAX_UNWRAPS`] unwraps are asked. Never panics on any `cms`.
+/// At most [`MAX_UNWRAPS`] unwraps are asked, [`MAX_UNWRAPS_PER_CERTIFICATE`] of them of one
+/// certificate's key. Never panics on any `cms`.
 pub fn decrypt<E>(
     cms: &[u8],
     certificates: &[&[u8]],
@@ -269,18 +274,23 @@ pub fn decrypt<E>(
     // (A certificate that can't be read is one nothing is for, and keeps its place.)
     let certs: Vec<Option<Cert>> = certificates.iter().take(MAX_CERTIFICATES).map(|der| Cert::from_der(der)).collect();
     let mut asked = 0usize;
+    let mut asked_of = vec![0usize; certs.len()];
     let mut matched = false;
     for recipient in &envelope.recipients {
-        for (index, cert) in certs.iter().enumerate() {
+        for (index, (cert, asked_of)) in certs.iter().zip(&mut asked_of).enumerate() {
             if !cert.as_ref().is_some_and(|c| names(&recipient.rid, c)) {
                 continue;
             }
             matched = true;
             let Some(encrypted) = &envelope.encrypted else { return Err(DecryptError::Failed) };
+            if *asked_of >= MAX_UNWRAPS_PER_CERTIFICATE {
+                continue;
+            }
             if asked >= MAX_UNWRAPS {
                 return Err(DecryptError::Failed);
             }
             asked = asked.saturating_add(1);
+            *asked_of = asked_of.saturating_add(1);
             match unwrap(index, recipient.transport, recipient.wrapped) {
                 Unwrapped::Stop(e) => return Err(DecryptError::Holder(e)),
                 Unwrapped::Refused => {}

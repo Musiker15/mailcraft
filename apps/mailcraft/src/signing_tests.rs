@@ -266,6 +266,8 @@ fn a_cancelled_question_is_not_said_as_a_key_that_failed() {
     use mailcraft_smime::SignError;
     let cancelled = crate::signing::not_signed(SignError::Holder(KeyHolderError::Cancelled));
     assert_eq!(cancelled, "the question about its key was cancelled");
+    let unanswered = crate::signing::not_signed(SignError::Holder(KeyHolderError::NotAnswered));
+    assert_eq!(unanswered, "the question about its key wasn't answered");
     let failed = crate::signing::not_signed(SignError::Holder(KeyHolderError::System("x".into())));
     assert!(failed.contains("couldn't sign"), "{failed}");
 }
