@@ -283,9 +283,11 @@ pub fn decrypt<E>(
             }
             matched = true;
             let Some(encrypted) = &envelope.encrypted else { return Err(DecryptError::Failed) };
-            // (The same certificate handed in twice is one: its tries are counted together.)
-            let first = certificates.iter().position(|der| Some(der) == certificates.get(index)).unwrap_or(index);
-            let Some(asked_of) = asked_of.get_mut(first).filter(|asked| **asked < MAX_UNWRAPS_PER_CERTIFICATE) else { continue };
+            // (The same certificate handed in twice is one: its key was asked at the first.)
+            if certificates.iter().take(index).any(|der| Some(der) == certificates.get(index)) {
+                continue;
+            }
+            let Some(asked_of) = asked_of.get_mut(index).filter(|asked| **asked < MAX_UNWRAPS_PER_CERTIFICATE) else { continue };
             if asked >= MAX_UNWRAPS {
                 return Err(DecryptError::Failed);
             }

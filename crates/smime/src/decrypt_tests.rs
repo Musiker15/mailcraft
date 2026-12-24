@@ -489,7 +489,15 @@ fn a_certificate_named_again_and_again_is_asked_about_twice_at_most() {
     });
     assert_eq!((twice.err(), asked.get()), (Some(DecryptError::Failed), MAX_UNWRAPS_PER_CERTIFICATE));
 
+    // Nor does it use up both tries on one entry, before a good one.
     let good = ktri(rid_issuer_serial(&ada.cert), KeyTransport::Pkcs1v15, &wrapped);
+    let asked = Cell::new(0);
+    let then_good = decrypt(&enveloped(&[bad.clone(), good.clone()], AES256_CBC, &cek), &[&ada.cert, &ada.cert], |_, _, bytes| {
+        asked.set(asked.get() + 1);
+        if bytes == wrapped { Unwrapped::Key(cek.to_vec().into()) } else { Unwrapped::<&str>::Refused }
+    });
+    assert_eq!((then_good.map(|d| d.certificate), asked.get()), (Ok(0), 2));
+
     assert_eq!(run(&[bad, good]), (Ok(0), [2, 0]), "an entry that doesn't open doesn't hide a good one");
 }
 
