@@ -306,3 +306,23 @@ fn a_graph_run_is_signed_for_with_its_own_stop() {
     assert!(body.contains("request.cancel.clone()"));
     assert!(body.contains("sign_outbox(&mut request.outbox, &stopped)") && body.contains("sign_sends(&mut mail.sends, &stopped)"));
 }
+
+/// CodeRabbit on #3222: another mailbox is opened while the system asks about a key, and its
+/// Send/Receive starts before the answer. The yes still sends nothing from the old one.
+#[test]
+fn a_yes_after_the_next_run_started_sends_nothing() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let runs = mailcraft_ui_egui::run_stop::RunStop::default();
+    let old = runs.begin();
+    let sign = |m: &mut Message| {
+        runs.store(true, Relaxed);
+        runs.begin();
+        stand_in(m)
+    };
+    let mut outbox = vec![message(1, true)];
+    assert!(sign_outbox_with(&mut outbox, &sign, &|| old.load(Relaxed)).is_empty());
+    assert!(outbox.is_empty() && !runs.load(Relaxed));
+    // The desktop's IMAP run takes its flag the same way.
+    let host = include_str!("main.rs").replace("\r\n", "\n");
+    assert!(host.contains("let (wake, cancel) = (sync_ctx.clone(), runs.begin());"));
+}

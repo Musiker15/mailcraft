@@ -481,6 +481,14 @@ fn a_certificate_named_again_and_again_is_asked_about_twice_at_most() {
     then_another.push(ktri(rid_issuer_serial(&other), KeyTransport::Pkcs1v15, &wrapped));
     assert_eq!(run(&then_another), (Ok(1), [MAX_UNWRAPS_PER_CERTIFICATE, 1]));
 
+    // The same certificate handed in twice (CodeRabbit on #3222) is still one.
+    let asked = Cell::new(0);
+    let twice = decrypt(&enveloped(&vec![bad.clone(); 40], AES256_CBC, &cek), &[&ada.cert, &ada.cert], |_, _, _| {
+        asked.set(asked.get() + 1);
+        Unwrapped::<&str>::Refused
+    });
+    assert_eq!((twice.err(), asked.get()), (Some(DecryptError::Failed), MAX_UNWRAPS_PER_CERTIFICATE));
+
     let good = ktri(rid_issuer_serial(&ada.cert), KeyTransport::Pkcs1v15, &wrapped);
     assert_eq!(run(&[bad, good]), (Ok(0), [2, 0]), "an entry that doesn't open doesn't hide a good one");
 }

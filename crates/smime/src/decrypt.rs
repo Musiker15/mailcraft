@@ -50,8 +50,8 @@ pub const MAX_CERTIFICATES: usize = 256;
 /// or a private-key operation.
 pub const MAX_UNWRAPS: usize = 8;
 /// The most of them asked of one certificate's key: a message that names it again and again would
-/// have the system ask the owner about it each time. More than one, so that an entry that doesn't
-/// open doesn't hide a good one.
+/// have the system ask the owner about it each time. Two, so that one entry that doesn't open
+/// doesn't hide a good one after it; what comes after two is not tried.
 pub const MAX_UNWRAPS_PER_CERTIFICATE: usize = 2;
 
 const ENVELOPED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.3");
@@ -277,15 +277,15 @@ pub fn decrypt<E>(
     let mut asked_of = vec![0usize; certs.len()];
     let mut matched = false;
     for recipient in &envelope.recipients {
-        for (index, (cert, asked_of)) in certs.iter().zip(&mut asked_of).enumerate() {
+        for (index, cert) in certs.iter().enumerate() {
             if !cert.as_ref().is_some_and(|c| names(&recipient.rid, c)) {
                 continue;
             }
             matched = true;
             let Some(encrypted) = &envelope.encrypted else { return Err(DecryptError::Failed) };
-            if *asked_of >= MAX_UNWRAPS_PER_CERTIFICATE {
-                continue;
-            }
+            // (The same certificate handed in twice is one: its tries are counted together.)
+            let first = certificates.iter().position(|der| Some(der) == certificates.get(index)).unwrap_or(index);
+            let Some(asked_of) = asked_of.get_mut(first).filter(|asked| **asked < MAX_UNWRAPS_PER_CERTIFICATE) else { continue };
             if asked >= MAX_UNWRAPS {
                 return Err(DecryptError::Failed);
             }

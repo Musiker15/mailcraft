@@ -1322,8 +1322,8 @@ fn services(
     let goa_ctx = ctx.clone();
     let revoke_ctx = ctx.clone();
     let (sync_ctx, sign_in_ctx, graph_ctx, mx_ctx, test_ctx) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone(), ctx);
-    let sync_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let cancel = sync_cancel.clone();
+    let sync_cancel = mailcraft_ui_egui::run_stop::RunStop::default();
+    let runs = sync_cancel.clone();
     let idle_ctx = tasks_ctx.clone();
     // The host: what the platform gives the program, held by the threads that run its jobs. The
     // desktop's platform asks the window, by message, for what only the window may do.
@@ -1355,8 +1355,8 @@ fn services(
         sync: Some(Box::new(move |request| {
             use std::sync::atomic::Ordering;
             let (tx, rx) = std::sync::mpsc::sync_channel(8);
-            let (wake, cancel) = (sync_ctx.clone(), cancel.clone());
-            cancel.store(false, Ordering::Relaxed);
+            // (A flag of its own: a run called off that still waits for a key stays called off.)
+            let (wake, cancel) = (sync_ctx.clone(), runs.begin());
             let spawned = std::thread::Builder::new().name("send/receive".into()).spawn(move || {
                 // What is to go Digitally signed is signed first; what can't be is held (#30).
                 let mut deliver = |piece| {
